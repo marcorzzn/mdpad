@@ -5,7 +5,7 @@ import { markItDown } from './engine';
 import { buildLocalFolderPostIt, buildWindowsDesktopIni } from './postit';
 import { parseDataUri, validateRemoteUrl } from './uri';
 
-const SAMPLES_DIR = path.resolve(process.cwd(), 'public/samples');
+const SAMPLES_DIR = path.resolve(process.cwd(), 'samples');
 
 test('CsvConverter strips BOM, escapes pipes, flattens newlines, and pads ragged rows', async () => {
   const csv = '\uFEFFName,Notes\r\n\r\nAlice,"a|b\nline2"\r\nBob,ok,extra\r\n\r\n';

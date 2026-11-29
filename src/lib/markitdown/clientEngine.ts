@@ -1,10 +1,4 @@
-import exifr from 'exifr';
-import { XMLParser } from 'fast-xml-parser';
-import JSZip from 'jszip';
-import mammoth from 'mammoth';
-import TurndownService from 'turndown';
-import * as turndownPluginGfm from 'turndown-plugin-gfm';
-import * as XLSX from 'xlsx';
+import type TurndownServiceType from 'turndown';
 import { buildLocalFolderPostIt, extractMarkdownHeadings } from './postit';
 import type {
   ConversionResponse,
@@ -101,7 +95,33 @@ export const CLIENT_CONVERTERS_METADATA: ConverterMetadata[] = [
   },
 ];
 
-function createTurndown(options?: ConvertOptions): TurndownService {
+// Cached lazy dynamic loaders so heavy parsers never slow down app startup
+let turndownBundlePromise: Promise<{
+  TurndownService: typeof TurndownServiceType;
+  gfmPlugin?: TurndownServiceType.Plugin;
+}> | null = null;
+
+function loadTurndownBundle() {
+  if (!turndownBundlePromise) {
+    turndownBundlePromise = Promise.all([
+      import('turndown'),
+      import('turndown-plugin-gfm'),
+    ]).then(([tdMod, gfmMod]) => {
+      const TurndownCtor = tdMod.default ?? (tdMod as unknown as typeof TurndownServiceType);
+      const gfmRecord = gfmMod as unknown as {
+        gfm?: TurndownServiceType.Plugin;
+      };
+      return {
+        TurndownService: TurndownCtor,
+        gfmPlugin: gfmRecord.gfm,
+      };
+    });
+  }
+  return turndownBundlePromise;
+}
+
+async function createTurndown(options?: ConvertOptions): Promise<TurndownServiceType> {
+  const { TurndownService, gfmPlugin } = await loadTurndownBundle();
   const service = new TurndownService({
     headingStyle: 'atx',
     bulletListMarker: '-',
@@ -110,10 +130,6 @@ function createTurndown(options?: ConvertOptions): TurndownService {
     strongDelimiter: '**',
   });
 
-  const gfmPlugin =
-    (turndownPluginGfm as unknown as { gfm?: TurndownService.Plugin; default?: { gfm?: TurndownService.Plugin } })
-      .gfm ??
-    (turndownPluginGfm as unknown as { default?: { gfm?: TurndownService.Plugin } }).default?.gfm;
   if (gfmPlugin) {
     service.use(gfmPlugin);
   }
@@ -160,14 +176,18 @@ function stripHtmlTagsFallback(html: string): string {
     .trim();
 }
 
-export function clientHtmlToMarkdown(html: string, options?: ConvertOptions): string {
+export async function clientHtmlToMarkdown(
+  html: string,
+  options?: ConvertOptions
+): Promise<string> {
   if (typeof DOMParser !== 'undefined') {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, 'text/html');
     doc.querySelectorAll('script, style, noscript, iframe').forEach((n) => n.remove());
     const bodyHtml = doc.body?.innerHTML || html;
     try {
-      return createTurndown(options).turndown(bodyHtml).trim();
+      const td = await createTurndown(options);
+      return td.turndown(bodyHtml).trim();
     } catch {
       return (doc.body?.textContent ?? '').trim();
     }
@@ -252,6 +272,7 @@ function decodeUtf8(bytes: Uint8Array): string {
 }
 
 async function convertPptxBytes(bytes: Uint8Array): Promise<string> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(bytes);
   const slidePaths = Object.keys(zip.files)
     .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
@@ -282,6 +303,7 @@ async function convertPptxBytes(bytes: Uint8Array): Promise<string> {
 }
 
 async function convertEpubBytes(bytes: Uint8Array, options?: ConvertOptions): Promise<string> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(bytes);
   const htmlFiles = Object.keys(zip.files)
     .filter((k) => /\.(xhtml|html|htm)$/i.test(k) && !k.toLowerCase().includes('nav'))
@@ -289,7 +311,7 @@ async function convertEpubBytes(bytes: Uint8Array, options?: ConvertOptions): Pr
   const parts: string[] = [];
   for (const name of htmlFiles.slice(0, 40)) {
     const html = await zip.files[name].async('string');
-    const md = clientHtmlToMarkdown(html, options);
+    const md = await clientHtmlToMarkdown(html, options);
     if (md) parts.push(md);
   }
   return parts.join('\n\n---\n\n') || '*EPUB senza contenuti testuali.*';
@@ -318,7 +340,6 @@ async function convertPdfBytes(bytes: Uint8Array): Promise<string> {
     }
     return pages.join('\n\n') || '*PDF senza testo estraibile (possibile scansione immagine).*';
   } catch {
-    // Graceful lightweight text stream extraction fallback when worker is unavailable
     const raw = new TextDecoder('latin1').decode(bytes);
     const literals = [...raw.matchAll(/\(([^()\\]{3,160})\)/g)]
       .map((m) => m[1].trim())
@@ -344,13 +365,15 @@ export async function convertBytesClientSide(
 
   if (ext === '.docx') {
     converterUsed = 'DocxConverter';
+    const { default: mammoth } = await import('mammoth');
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const arrayBuffer: ArrayBuffer = copy.buffer;
     const res = await mammoth.convertToHtml({ arrayBuffer });
-    markdown = clientHtmlToMarkdown(res.value, options);
+    markdown = await clientHtmlToMarkdown(res.value, options);
   } else if (ext === '.xlsx' || ext === '.xls') {
     converterUsed = 'XlsxConverter';
+    const XLSX = await import('xlsx');
     const wb = XLSX.read(bytes, { type: 'array' });
     const sheets: string[] = [];
     for (const sheetName of wb.SheetNames) {
@@ -391,6 +414,7 @@ export async function convertBytesClientSide(
     markdown = blocks.join('\n\n');
   } else if (ext === '.rss' || ext === '.atom' || ext === '.xml') {
     converterUsed = 'RssConverter';
+    const { XMLParser } = await import('fast-xml-parser');
     const parser = new XMLParser({ ignoreAttributes: false });
     const parsed = parser.parse(decodeUtf8(bytes)) as Record<string, unknown>;
     const channel = (parsed.rss as { channel?: Record<string, unknown> } | undefined)?.channel;
@@ -405,7 +429,9 @@ export async function convertBytesClientSide(
       const lines = [`# ${title}`, ''];
       for (const item of rawItems.slice(0, 30) as Array<Record<string, unknown>>) {
         lines.push(`## ${String(item.title ?? 'Elemento')}`);
-        if (item.description) lines.push(clientHtmlToMarkdown(String(item.description), options));
+        if (item.description) {
+          lines.push(await clientHtmlToMarkdown(String(item.description), options));
+        }
         if (item.link) lines.push(`[Link](${String(item.link)})`);
         lines.push('');
       }
@@ -420,7 +446,9 @@ export async function convertBytesClientSide(
       const lines = [`# ${title}`, ''];
       for (const entry of rawEntries.slice(0, 30) as Array<Record<string, unknown>>) {
         lines.push(`## ${String(entry.title ?? 'Voce')}`);
-        if (entry.summary) lines.push(clientHtmlToMarkdown(String(entry.summary), options));
+        if (entry.summary) {
+          lines.push(await clientHtmlToMarkdown(String(entry.summary), options));
+        }
         lines.push('');
       }
       markdown = lines.join('\n');
@@ -432,11 +460,18 @@ export async function convertBytesClientSide(
     const rawHtml = decodeUtf8(bytes);
     const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     if (titleMatch) title = titleMatch[1].trim();
-    markdown = clientHtmlToMarkdown(rawHtml, options);
-  } else if (ext === '.jpg' || ext === '.jpeg' || ext === '.png' || ext === '.webp' || ext === '.gif') {
+    markdown = await clientHtmlToMarkdown(rawHtml, options);
+  } else if (
+    ext === '.jpg' ||
+    ext === '.jpeg' ||
+    ext === '.png' ||
+    ext === '.webp' ||
+    ext === '.gif'
+  ) {
     converterUsed = 'ImageConverter';
     let exifLines: string[] = [];
     try {
+      const { default: exifr } = await import('exifr');
       const exif = await exifr.parse(bytes);
       if (exif && typeof exif === 'object') {
         exifLines = Object.entries(exif)
@@ -455,6 +490,7 @@ export async function convertBytesClientSide(
     ].join('\n');
   } else if (ext === '.zip' && depth < 2) {
     converterUsed = 'ZipConverter';
+    const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(bytes);
     const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
     const sections: string[] = [`# Archivio ZIP: ${filename}`, '', `Contiene ${names.length} file:`];
@@ -558,6 +594,7 @@ export async function scanFolderLocally(
 }
 
 export async function buildFolderPostItZipBlob(result: FolderPostItResult): Promise<Blob> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   zip.file('_POST-IT.md', result.postItMarkdown);
   zip.file('desktop.ini', result.desktopIni);

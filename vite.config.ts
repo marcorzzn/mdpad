@@ -55,36 +55,6 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'gstatic-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-        ],
       },
       devOptions: {
         enabled: true,
@@ -94,6 +64,43 @@ export default defineConfig({
   ],
   resolve: {
     dedupe: ['react', 'react-dom'],
+  },
+  build: {
+    target: 'es2022',
+    minify: 'esbuild',
+    cssMinify: true,
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) {
+            return 'vendor-react';
+          }
+          if (
+            id.includes('react-markdown') ||
+            id.includes('remark') ||
+            id.includes('unified') ||
+            id.includes('mdast') ||
+            id.includes('micromark') ||
+            id.includes('hast')
+          ) {
+            return 'vendor-markdown';
+          }
+          if (id.includes('lucide-react')) {
+            return 'vendor-icons';
+          }
+          if (id.includes('xlsx')) return 'parser-xlsx';
+          if (id.includes('mammoth')) return 'parser-docx';
+          if (id.includes('pdfjs-dist')) return 'parser-pdf';
+          if (id.includes('jszip')) return 'parser-zip';
+          if (id.includes('turndown')) return 'parser-html';
+          if (id.includes('exifr')) return 'parser-exif';
+          if (id.includes('fast-xml-parser')) return 'parser-xml';
+          return undefined;
+        },
+      },
+    },
   },
   optimizeDeps: {
     include: [

@@ -1,18 +1,48 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CrossPlatformModal } from './components/CrossPlatformModal';
-import { FindReplaceBar } from './components/FindReplaceBar';
-import { FolderPane, type WorkspaceNode } from './components/FolderPane';
-import { FolderPostItModal } from './components/FolderPostItModal';
+import React, {
+  lazy,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { WorkspaceNode } from './components/FolderPane';
 import { FormattingBar } from './components/FormattingBar';
-import { GoToLineModal } from './components/GoToLineModal';
 import { MarkdownPreview } from './components/MarkdownPreview';
-import { MarkItDownModal } from './components/MarkItDownModal';
 import { MenuBar } from './components/MenuBar';
-import { OutlinePanel } from './components/OutlinePanel';
-import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { StatusBar } from './components/StatusBar';
-import { TableDialog } from './components/TableDialog';
 import { TabStrip } from './components/TabStrip';
+
+const CrossPlatformModal = lazy(() =>
+  import('./components/CrossPlatformModal').then((m) => ({ default: m.CrossPlatformModal }))
+);
+const FindReplaceBar = lazy(() =>
+  import('./components/FindReplaceBar').then((m) => ({ default: m.FindReplaceBar }))
+);
+const FolderPane = lazy(() =>
+  import('./components/FolderPane').then((m) => ({ default: m.FolderPane }))
+);
+const FolderPostItModal = lazy(() =>
+  import('./components/FolderPostItModal').then((m) => ({ default: m.FolderPostItModal }))
+);
+const GoToLineModal = lazy(() =>
+  import('./components/GoToLineModal').then((m) => ({ default: m.GoToLineModal }))
+);
+const MarkItDownModal = lazy(() =>
+  import('./components/MarkItDownModal').then((m) => ({ default: m.MarkItDownModal }))
+);
+const OutlinePanel = lazy(() =>
+  import('./components/OutlinePanel').then((m) => ({ default: m.OutlinePanel }))
+);
+const PrintPreviewModal = lazy(() =>
+  import('./components/PrintPreviewModal').then((m) => ({ default: m.PrintPreviewModal }))
+);
+const TableDialog = lazy(() =>
+  import('./components/TableDialog').then((m) => ({ default: m.TableDialog }))
+);
+
 import {
   INITIAL_TABS,
   PREFS_STORAGE_KEY,
@@ -52,7 +82,7 @@ import {
   isOneLineJson,
   matchBracket,
   spacesForTab,
-} from './lib/editor/renotepadOps';
+} from './lib/editor/notepadOps';
 import { I18nProvider } from './lib/i18n/I18nContext';
 import { resolveLocale, TRANSLATIONS } from './lib/i18n/translations';
 import {
@@ -64,7 +94,6 @@ import {
   type NativeFolderContext,
   type NativeOpenedFile,
 } from './lib/fs/nativeFs';
-import { convertBytesClientSide } from './lib/markitdown/clientEngine';
 import type {
   AppTheme,
   ConversionResponse,
@@ -301,18 +330,57 @@ export default function App() {
     aiEnabled,
   ]);
 
-  // Persist full session tabs to localStorage when session restore is enabled
+  const sessionRef = useRef<{ tabs: EditorTab[]; activeId: string; enabled: boolean }>({
+    tabs,
+    activeId: activeTabId,
+    enabled: sessionRestore,
+  });
+  sessionRef.current = { tabs, activeId: activeTabId, enabled: sessionRestore };
+
+  // Debounced session persistence (800ms) so typing never blocks on synchronous localStorage writes
   useEffect(() => {
     if (!sessionRestore) return;
-    try {
-      localStorage.setItem(
-        SESSION_STORAGE_KEY,
-        JSON.stringify({ tabs, activeId: activeTabId })
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({ tabs: sessionRef.current.tabs, activeId: sessionRef.current.activeId })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
   }, [tabs, activeTabId, sessionRestore]);
+
+  // Flush session synchronously when tab hides or window closes
+  useEffect(() => {
+    const flushSession = () => {
+      if (!sessionRef.current.enabled) return;
+      try {
+        localStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({
+            tabs: sessionRef.current.tabs,
+            activeId: sessionRef.current.activeId,
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushSession();
+    };
+    window.addEventListener('beforeunload', flushSession);
+    window.addEventListener('pagehide', flushSession);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushSession);
+      window.removeEventListener('pagehide', flushSession);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Auto-save mechanism: serialize current active tab content to localStorage every 30 seconds
   useEffect(() => {
@@ -368,15 +436,21 @@ export default function App() {
     [updateActiveTab]
   );
 
+  // Defer expensive derived work so textarea input stays locked at 60-120fps on Windows & mobile
+  const deferredContent = useDeferredValue(activeTab.content);
+
   // Derived document state
   const stats = useMemo(
-    () => computeDocumentStats(activeTab.content, cursorPos),
-    [activeTab.content, cursorPos]
+    () => computeDocumentStats(deferredContent, cursorPos),
+    [deferredContent, cursorPos]
   );
-  const totalLines = useMemo(
-    () => Math.max(1, activeTab.content.split('\n').length),
-    [activeTab.content]
-  );
+  const totalLines = useMemo(() => {
+    let lines = 1;
+    for (let i = 0; i < deferredContent.length; i++) {
+      if (deferredContent.charCodeAt(i) === 10) lines++;
+    }
+    return lines;
+  }, [deferredContent]);
   const selectedChars = Math.max(0, selectionRange.end - selectionRange.start);
   const matchedBracketPair = useMemo(() => {
     const pair = matchBracket(activeTab.content, cursorPos);
@@ -387,10 +461,13 @@ export default function App() {
     const chars = a < b ? `${chA}${chB}` : `${chB}${chA}`;
     return { chars, partnerOffset: b };
   }, [activeTab.content, cursorPos]);
-  const outline = useMemo(() => extractOutline(activeTab.content), [activeTab.content]);
+  const outline = useMemo(
+    () => (showOutline ? extractOutline(deferredContent) : []),
+    [showOutline, deferredContent]
+  );
   const findMatches = useMemo(
-    () => (findOpen ? findWildcardMatches(activeTab.content, findQuery, caseSensitive) : []),
-    [findOpen, activeTab.content, findQuery, caseSensitive]
+    () => (findOpen ? findWildcardMatches(deferredContent, findQuery, caseSensitive) : []),
+    [findOpen, deferredContent, findQuery, caseSensitive]
   );
 
   useEffect(() => {
@@ -664,7 +741,7 @@ export default function App() {
     showNotice('Esportato file HTML pulito.');
   }, [activeTab.title, activeTab.content, showNotice]);
 
-  const openTextDocumentWithReNotepadRules = useCallback(
+  const openTextDocumentWithNotepadRules = useCallback(
     (
       title: string,
       rawText: string,
@@ -674,7 +751,7 @@ export default function App() {
       androidUri?: string,
       browserHandle?: FileSystemFileHandle
     ) => {
-      // Switch to existing tab if this path/URI/title is already open (RE:Notepad behavior)
+      // Switch to existing tab if this path/URI/title is already open
       const existing = tabs.find(
         (tab) =>
           (filePath && tab.filePath === filePath) ||
@@ -693,7 +770,7 @@ export default function App() {
       let savedContent = content;
       let extraNote = '';
 
-      // RE:Notepad JSON rule: auto-format minified `.json` on open without marking dirty
+      // Auto-format minified `.json` on open without marking dirty
       if (isJsonFilename(title) && isOneLineJson(content)) {
         const res = formatJsonStrict(content);
         if (res.ok) {
@@ -703,7 +780,7 @@ export default function App() {
         }
       }
 
-      // Windows 10 Notepad / RE:Notepad `.LOG` diary rule: append timestamp on open
+      // Windows Notepad `.LOG` diary rule: append timestamp on open
       if (isLogFile(content)) {
         const stamp = formatNotepadTimestamp(new Date(), locale === 'it' ? 'it-IT' : 'en-US', true);
         content = content.endsWith('\n') ? `${content}${stamp.slice(1)}` : `${content}${stamp}`;
@@ -747,7 +824,7 @@ export default function App() {
         const encoding = detectEncoding(opened.bytes);
         const decoded = decodeBytes(opened.bytes, encoding);
         const lineEnding = detectLineEnding(decoded);
-        openTextDocumentWithReNotepadRules(
+        openTextDocumentWithNotepadRules(
           opened.name,
           decoded,
           encoding,
@@ -759,7 +836,7 @@ export default function App() {
         return;
       }
 
-      // Automatically route binary/Office/PDF files through MarkItDown (online API or 100% offline fallback)
+      // Route binary/Office/PDF files through MarkItDown (lazy-loaded offline engine if no backend)
       try {
         try {
           const copy = new Uint8Array(opened.bytes.byteLength);
@@ -772,6 +849,7 @@ export default function App() {
           handleOpenConverted(data as ConversionResponse);
           return;
         } catch {
+          const { convertBytesClientSide } = await import('./lib/markitdown/clientEngine');
           const localConv = await convertBytesClientSide(opened.bytes, opened.name);
           handleOpenConverted(localConv);
         }
@@ -779,7 +857,7 @@ export default function App() {
         showNotice(err instanceof Error ? err.message : 'Impossibile aprire il file.');
       }
     },
-    [handleOpenConverted, openTextDocumentWithReNotepadRules, showNotice]
+    [handleOpenConverted, openTextDocumentWithNotepadRules, showNotice]
   );
 
   handleOpenNativeBytesRef.current = handleOpenNativeBytes;
@@ -817,10 +895,10 @@ export default function App() {
         }
       }
       if (typeof node.content === 'string') {
-        openTextDocumentWithReNotepadRules(node.name, node.content, 'UTF-8', 'CRLF', node.path);
+        openTextDocumentWithNotepadRules(node.name, node.content, 'UTF-8', 'CRLF', node.path);
       }
     },
-    [handleOpenNativeBytes, openTextDocumentWithReNotepadRules]
+    [handleOpenNativeBytes, openTextDocumentWithNotepadRules]
   );
 
   // Editor formatting & commands
@@ -1135,7 +1213,7 @@ export default function App() {
     handleRunAiAssist,
   ]);
 
-  // Textarea special keys: Smart Enter, Table Tab navigation, RE:Notepad smart Tab/Shift+Tab
+  // Textarea special keys: Smart Enter, Table Tab navigation, Smart Tab/Shift+Tab
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const el = e.currentTarget;
 
@@ -1374,43 +1452,51 @@ export default function App() {
           }`}
         >
           {showFolderPane && (
-            <FolderPane
-              activeFileTitle={activeTab.title}
-              activeFolder={activeFolder}
-              onFolderChange={setActiveFolder}
-              onOpenWorkspaceNode={(node) => void handleOpenWorkspaceNode(node)}
-              onOpenFolderPostIt={() => setFolderModalOpen(true)}
-              onClose={() => setShowFolderPane(false)}
-            />
+            <Suspense fallback={null}>
+              <FolderPane
+                activeFileTitle={activeTab.title}
+                activeFolder={activeFolder}
+                onFolderChange={setActiveFolder}
+                onOpenWorkspaceNode={(node) => void handleOpenWorkspaceNode(node)}
+                onOpenFolderPostIt={() => setFolderModalOpen(true)}
+                onClose={() => setShowFolderPane(false)}
+              />
+            </Suspense>
           )}
 
           {showOutline && (
-            <OutlinePanel
-              headings={outline}
-              onJump={handleJumpToHeading}
-              onClose={() => setShowOutline(false)}
-            />
+            <Suspense fallback={null}>
+              <OutlinePanel
+                headings={outline}
+                onJump={handleJumpToHeading}
+                onClose={() => setShowOutline(false)}
+              />
+            </Suspense>
           )}
 
           <div className="relative flex min-w-0 flex-1 overflow-hidden">
-            <FindReplaceBar
-              open={findOpen}
-              showReplace={showReplace}
-              query={findQuery}
-              replaceText={replaceText}
-              caseSensitive={caseSensitive}
-              matches={findMatches}
-              activeMatchIndex={activeMatchIdx}
-              onChangeQuery={setFindQuery}
-              onChangeReplace={setReplaceText}
-              onToggleCaseSensitive={() => setCaseSensitive((c) => !c)}
-              onToggleShowReplace={() => setShowReplace((s) => !s)}
-              onPrev={() => selectMatch(activeMatchIdx - 1)}
-              onNext={() => selectMatch(activeMatchIdx + 1)}
-              onReplaceOne={handleReplaceOne}
-              onReplaceAll={handleReplaceAll}
-              onClose={() => setFindOpen(false)}
-            />
+            {findOpen && (
+              <Suspense fallback={null}>
+                <FindReplaceBar
+                  open={findOpen}
+                  showReplace={showReplace}
+                  query={findQuery}
+                  replaceText={replaceText}
+                  caseSensitive={caseSensitive}
+                  matches={findMatches}
+                  activeMatchIndex={activeMatchIdx}
+                  onChangeQuery={setFindQuery}
+                  onChangeReplace={setReplaceText}
+                  onToggleCaseSensitive={() => setCaseSensitive((c) => !c)}
+                  onToggleShowReplace={() => setShowReplace((s) => !s)}
+                  onPrev={() => selectMatch(activeMatchIdx - 1)}
+                  onNext={() => selectMatch(activeMatchIdx + 1)}
+                  onReplaceOne={handleReplaceOne}
+                  onReplaceAll={handleReplaceAll}
+                  onClose={() => setFindOpen(false)}
+                />
+              </Suspense>
+            )}
 
             {/* Source Editor Pane */}
             {(viewMode === 'source' || viewMode === 'split') && (
@@ -1422,6 +1508,7 @@ export default function App() {
                 style={{
                   backgroundColor: 'var(--md-surface)',
                   borderColor: 'var(--md-border)',
+                  contain: 'layout style',
                 }}
               >
                 <label htmlFor="mdpad-editor" className="sr-only">
@@ -1486,7 +1573,7 @@ export default function App() {
                 className="min-w-0 flex-1 overflow-hidden"
               >
                 <MarkdownPreview
-                  markdown={activeTab.content}
+                  markdown={deferredContent}
                   zoom={zoom}
                   assets={pastedAssets}
                   onToggleCheckboxLine={handleToggleCheckboxLine}
@@ -1532,56 +1619,70 @@ export default function App() {
           />
         )}
 
-        {/* Dialogs & Workbenches */}
-        <GoToLineModal
-          open={goToLineOpen}
-          currentLine={stats.line}
-          maxLine={totalLines}
-          onJump={handleGoToLine}
-          onClose={() => setGoToLineOpen(false)}
-        />
+        {/* Lazy-loaded Dialogs & Workbenches (0 bytes parsed until opened) */}
+        <Suspense fallback={null}>
+          {goToLineOpen && (
+            <GoToLineModal
+              open={goToLineOpen}
+              currentLine={stats.line}
+              maxLine={totalLines}
+              onJump={handleGoToLine}
+              onClose={() => setGoToLineOpen(false)}
+            />
+          )}
 
-        <TableDialog
-          open={tableOpen}
-          onClose={() => setTableOpen(false)}
-          onInsert={handleInsertAtCursor}
-        />
+          {tableOpen && (
+            <TableDialog
+              open={tableOpen}
+              onClose={() => setTableOpen(false)}
+              onInsert={handleInsertAtCursor}
+            />
+          )}
 
-        <PrintPreviewModal
-          open={printPreviewOpen}
-          onClose={() => setPrintPreviewOpen(false)}
-          title={activeTab.title}
-          markdown={activeTab.content}
-          assets={pastedAssets}
-        />
+          {printPreviewOpen && (
+            <PrintPreviewModal
+              open={printPreviewOpen}
+              onClose={() => setPrintPreviewOpen(false)}
+              title={activeTab.title}
+              markdown={activeTab.content}
+              assets={pastedAssets}
+            />
+          )}
 
-        <FolderPostItModal
-          open={folderModalOpen}
-          activeFolder={activeFolder}
-          onClose={() => setFolderModalOpen(false)}
-          onOpenInEditor={(title, md) => {
-            openDocumentInNewTab(title, md, 'Post-it');
-            showNotice(`${title}`);
-          }}
-        />
+          {folderModalOpen && (
+            <FolderPostItModal
+              open={folderModalOpen}
+              activeFolder={activeFolder}
+              onClose={() => setFolderModalOpen(false)}
+              onOpenInEditor={(title, md) => {
+                openDocumentInNewTab(title, md, 'Post-it');
+                showNotice(`${title}`);
+              }}
+            />
+          )}
 
-        <MarkItDownModal
-          open={markitdownOpen}
-          onClose={() => setMarkitdownOpen(false)}
-          onOpenConverted={handleOpenConverted}
-        />
+          {markitdownOpen && (
+            <MarkItDownModal
+              open={markitdownOpen}
+              onClose={() => setMarkitdownOpen(false)}
+              onOpenConverted={handleOpenConverted}
+            />
+          )}
 
-        <CrossPlatformModal
-          open={crossPlatformOpen}
-          onClose={() => setCrossPlatformOpen(false)}
-          theme={theme}
-          onChangeTheme={setTheme}
-          sessionRestore={sessionRestore}
-          onToggleSessionRestore={() => setSessionRestore((r) => !r)}
-          aiEnabled={aiEnabled}
-          onToggleAiEnabled={() => setAiEnabled((a) => !a)}
-          lastAutoSavedAt={lastAutoSavedAt}
-        />
+          {crossPlatformOpen && (
+            <CrossPlatformModal
+              open={crossPlatformOpen}
+              onClose={() => setCrossPlatformOpen(false)}
+              theme={theme}
+              onChangeTheme={setTheme}
+              sessionRestore={sessionRestore}
+              onToggleSessionRestore={() => setSessionRestore((r) => !r)}
+              aiEnabled={aiEnabled}
+              onToggleAiEnabled={() => setAiEnabled((a) => !a)}
+              lastAutoSavedAt={lastAutoSavedAt}
+            />
+          )}
+        </Suspense>
       </div>
     </I18nProvider>
   );

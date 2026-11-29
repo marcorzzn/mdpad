@@ -38,7 +38,7 @@ const LINE_ENDING_LABEL: Record<LineEnding, string> = {
   CR: 'Macintosh (CR)',
 };
 
-export const StatusBar: React.FC<StatusBarProps> = ({
+export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   stats,
   selectedChars,
   matchedBracketPair,
@@ -194,4 +194,4 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </div>
     </footer>
   );
-};
+});

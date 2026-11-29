@@ -217,13 +217,11 @@ function buildIcoFromPngs(entries) {
 async function main() {
   const root = process.cwd();
   const desktopDir = path.join(root, 'desktop', 'assets');
-  const nativeAssetsDir = path.join(root, 'native', 'assets');
-  const nativeDocsDir = path.join(root, 'native', 'docs');
   const tauriIconsDir = path.join(root, 'src-tauri', 'icons');
   const publicDir = path.join(root, 'public');
   const androidResDir = path.join(root, 'android', 'app', 'src', 'main', 'res');
 
-  for (const dir of [desktopDir, nativeAssetsDir, nativeDocsDir, tauriIconsDir, publicDir]) {
+  for (const dir of [desktopDir, tauriIconsDir, publicDir]) {
     await fs.mkdir(dir, { recursive: true });
   }
 
@@ -233,11 +231,9 @@ async function main() {
 
   const ico = buildIcoFromPngs([256, 64, 48, 32, 16].map((size) => ({ size, png: bySize[size] })));
 
-  // Desktop / Native / Tauri icons
+  // Desktop / Tauri icons
   await fs.writeFile(path.join(desktopDir, 'icon.png'), bySize[256]);
   await fs.writeFile(path.join(desktopDir, 'icon.ico'), ico);
-  await fs.writeFile(path.join(nativeAssetsDir, 'MDPad.ico'), ico);
-  await fs.writeFile(path.join(nativeDocsDir, 'icon.png'), bySize[256]);
 
   await fs.writeFile(path.join(tauriIconsDir, '32x32.png'), bySize[32]);
   await fs.writeFile(path.join(tauriIconsDir, '128x128.png'), bySize[128]);

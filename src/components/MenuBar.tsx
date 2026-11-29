@@ -211,7 +211,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         borderColor: 'var(--md-border)',
       }}
     >
-      {/* Left: RE:Notepad Folder Pane button + Classic Windows menu bar */}
+      {/* Left: Folder Pane button + Classic Windows menu bar */}
       <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
         <button
           type="button"

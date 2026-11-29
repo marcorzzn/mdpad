@@ -35,7 +35,7 @@ interface FormattingBarProps {
   onRunAiAssist: (mode: 'write' | 'rewrite' | 'summarize') => void;
 }
 
-export const FormattingBar: React.FC<FormattingBarProps> = ({
+export const FormattingBar: React.FC<FormattingBarProps> = React.memo(({
   onWrap,
   onPrefixLine,
   onOpenTable,
@@ -269,4 +269,4 @@ export const FormattingBar: React.FC<FormattingBarProps> = ({
       )}
     </div>
   );
-};
+});

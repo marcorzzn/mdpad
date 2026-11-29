@@ -1,6 +1,6 @@
 // MDPad Desktop — Native Cross-Platform Rust + OS WebView2/WKWebView/WebKitGTK shell
 // Author: Marco Razzano (MIT License)
-// Renders the complete MDPad UI offline from embedded assets with native OS filesystem access.
+// Renders the complete MDPad UI offline from embedded assets with async non-blocking native filesystem access.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -59,75 +59,14 @@ fn read_file_payload(path: &Path) -> Result<PickedFilePayload, String> {
     })
 }
 
-#[tauri::command]
-fn pick_open_file() -> Result<Option<PickedFilePayload>, String> {
-    let picked = rfd::FileDialog::new()
-        .add_filter(
-            "Markdown, testo e documenti",
-            &[
-                "md", "markdown", "txt", "log", "json", "csv", "tsv", "html", "htm", "docx",
-                "xlsx", "xls", "pptx", "pdf", "epub", "ipynb", "rss", "xml", "zip",
-            ],
-        )
-        .add_filter("Tutti i file", &["*"])
-        .pick_file();
-
-    match picked {
-        Some(path) => read_file_payload(&path).map(Some),
-        None => Ok(None),
-    }
-}
-
-#[tauri::command]
-fn save_file(
-    path: Option<String>,
-    suggested_name: String,
-    base64: String,
-) -> Result<Option<SavedFilePayload>, String> {
-    let bytes = BASE64
-        .decode(base64.as_bytes())
-        .map_err(|e| format!("Codifica base64 non valida: {e}"))?;
-
-    let target: Option<PathBuf> = match path {
-        Some(existing) if !existing.trim().is_empty() => Some(PathBuf::from(existing)),
-        _ => rfd::FileDialog::new()
-            .set_file_name(&suggested_name)
-            .add_filter("Documento Markdown", &["md", "markdown"])
-            .add_filter("Documento di testo", &["txt", "log", "json"])
-            .add_filter("Tutti i file", &["*"])
-            .save_file(),
-    };
-
-    let Some(dest) = target else {
-        return Ok(None);
-    };
-
-    fs::write(&dest, bytes).map_err(|e| format!("Impossibile salvare il file: {e}"))?;
-    let name = dest
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&suggested_name)
-        .to_string();
-
-    Ok(Some(SavedFilePayload {
-        name,
-        path: dest.to_string_lossy().to_string(),
-    }))
-}
-
-#[tauri::command]
-fn pick_and_scan_folder() -> Result<Option<FolderScanPayload>, String> {
-    let Some(root) = rfd::FileDialog::new().pick_folder() else {
-        return Ok(None);
-    };
-
+fn scan_folder_sync(root: PathBuf) -> FolderScanPayload {
     let folder_name = root
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("Cartella")
         .to_string();
 
-    let mut entries: Vec<FolderEntryPayload> = Vec::new();
+    let mut entries: Vec<FolderEntryPayload> = Vec::with_capacity(64);
     for entry in WalkDir::new(&root)
         .max_depth(4)
         .into_iter()
@@ -165,55 +104,141 @@ fn pick_and_scan_folder() -> Result<Option<FolderScanPayload>, String> {
         });
     }
 
-    Ok(Some(FolderScanPayload {
+    FolderScanPayload {
         folder_name,
         root_path: root.to_string_lossy().to_string(),
         entries,
-    }))
-}
-
-#[tauri::command]
-fn read_file_bytes(path: String) -> Result<String, String> {
-    let bytes = fs::read(&path).map_err(|e| format!("Errore lettura file: {e}"))?;
-    Ok(BASE64.encode(&bytes))
-}
-
-#[tauri::command]
-fn write_files_in_folder(folder_path: String, files: Vec<WriteFileEntry>) -> Result<(), String> {
-    let base = PathBuf::from(&folder_path);
-    if !base.is_dir() {
-        return Err("La cartella di destinazione non esiste.".to_string());
     }
-    for file in files {
-        let safe_name = Path::new(&file.filename)
+}
+
+#[tauri::command]
+async fn pick_open_file() -> Result<Option<PickedFilePayload>, String> {
+    let picked = rfd::FileDialog::new()
+        .add_filter(
+            "Markdown, testo e documenti",
+            &[
+                "md", "markdown", "txt", "log", "json", "csv", "tsv", "html", "htm", "docx",
+                "xlsx", "xls", "pptx", "pdf", "epub", "ipynb", "rss", "xml", "zip",
+            ],
+        )
+        .add_filter("Tutti i file", &["*"])
+        .pick_file();
+
+    match picked {
+        Some(path) => tauri::async_runtime::spawn_blocking(move || read_file_payload(&path).map(Some))
+            .await
+            .map_err(|e| format!("Errore task lettura file: {e}"))?,
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn save_file(
+    path: Option<String>,
+    suggested_name: String,
+    base64: String,
+) -> Result<Option<SavedFilePayload>, String> {
+    let target: Option<PathBuf> = match path {
+        Some(existing) if !existing.trim().is_empty() => Some(PathBuf::from(existing)),
+        _ => rfd::FileDialog::new()
+            .set_file_name(&suggested_name)
+            .add_filter("Documento Markdown", &["md", "markdown"])
+            .add_filter("Documento di testo", &["txt", "log", "json"])
+            .add_filter("Tutti i file", &["*"])
+            .save_file(),
+    };
+
+    let Some(dest) = target else {
+        return Ok(None);
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = BASE64
+            .decode(base64.as_bytes())
+            .map_err(|e| format!("Codifica base64 non valida: {e}"))?;
+        fs::write(&dest, bytes).map_err(|e| format!("Impossibile salvare il file: {e}"))?;
+        let name = dest
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| "Nome file non valido.".to_string())?;
-        let bytes = BASE64
-            .decode(file.base64.as_bytes())
-            .map_err(|e| format!("Base64 non valido: {e}"))?;
-        let dest = base.join(safe_name);
-        fs::write(&dest, bytes)
-            .map_err(|e| format!("Impossibile scrivere {safe_name}: {e}"))?;
-    }
-    Ok(())
+            .unwrap_or(&suggested_name)
+            .to_string();
+        Ok(Some(SavedFilePayload {
+            name,
+            path: dest.to_string_lossy().to_string(),
+        }))
+    })
+    .await
+    .map_err(|e| format!("Errore task salvataggio file: {e}"))?
 }
 
 #[tauri::command]
-fn get_launch_files() -> Vec<PickedFilePayload> {
-    let mut opened = Vec::new();
-    for arg in std::env::args().skip(1) {
-        if arg.starts_with('-') {
-            continue;
+async fn pick_and_scan_folder() -> Result<Option<FolderScanPayload>, String> {
+    let Some(root) = rfd::FileDialog::new().pick_folder() else {
+        return Ok(None);
+    };
+
+    let payload = tauri::async_runtime::spawn_blocking(move || scan_folder_sync(root))
+        .await
+        .map_err(|e| format!("Errore scansione cartella: {e}"))?;
+
+    Ok(Some(payload))
+}
+
+#[tauri::command]
+async fn read_file_bytes(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fs::read(&path).map_err(|e| format!("Errore lettura file: {e}"))?;
+        Ok(BASE64.encode(&bytes))
+    })
+    .await
+    .map_err(|e| format!("Errore task lettura: {e}"))?
+}
+
+#[tauri::command]
+async fn write_files_in_folder(folder_path: String, files: Vec<WriteFileEntry>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = PathBuf::from(&folder_path);
+        if !base.is_dir() {
+            return Err("La cartella di destinazione non esiste.".to_string());
         }
-        let path = PathBuf::from(&arg);
-        if path.is_file() {
-            if let Ok(payload) = read_file_payload(&path) {
-                opened.push(payload);
+        for file in files {
+            let safe_name = Path::new(&file.filename)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| "Nome file non valido.".to_string())?;
+            let bytes = BASE64
+                .decode(file.base64.as_bytes())
+                .map_err(|e| format!("Base64 non valido: {e}"))?;
+            let dest = base.join(safe_name);
+            fs::write(&dest, bytes)
+                .map_err(|e| format!("Impossibile scrivere {safe_name}: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Errore task scrittura cartella: {e}"))?
+}
+
+#[tauri::command]
+async fn get_launch_files() -> Vec<PickedFilePayload> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut opened = Vec::new();
+        for arg in args {
+            if arg.starts_with('-') {
+                continue;
+            }
+            let path = PathBuf::from(&arg);
+            if path.is_file() {
+                if let Ok(payload) = read_file_payload(&path) {
+                    opened.push(payload);
+                }
             }
         }
-    }
-    opened
+        opened
+    })
+    .await
+    .unwrap_or_default()
 }
 
 fn main() {

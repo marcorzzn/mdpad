@@ -16,10 +16,10 @@ export type JsonFormatResult =
   | { ok: false; line: number; col: number; offset: number; message: string };
 
 /**
- * Windows 10 Notepad / RE:Notepad encoding detection order:
+ * MDPad / Windows Notepad encoding detection order:
  * 1. Explicit BOM (UTF-8 BOM, UTF-16 LE, UTF-16 BE)
  * 2. Empty -> UTF-8
- * 3. BOMless UTF-16 LE heuristic with the classic < 100 byte "Bush hid the facts" guard
+ * 3. BOMless UTF-16 LE heuristic with the classic < 100 byte guard
  * 4. Strict UTF-8 validation -> UTF-8
  * 5. Fallback -> ANSI
  */
@@ -48,8 +48,8 @@ export function detectEncoding(bytes: Uint8Array): FileEncoding {
 }
 
 /**
- * Mirrors Windows' IsTextUnicode guard from RE:Notepad encoding.rs:
- * Rejects purely statistical verdicts on files under 100 bytes ("Bush hid the facts").
+ * Mirrors Windows' IsTextUnicode guard:
+ * Rejects purely statistical verdicts on files under 100 bytes.
  */
 function isLikelyBomlessUtf16Le(bytes: Uint8Array): boolean {
   if (bytes.length < 4 || bytes.length % 2 !== 0) return false;
@@ -148,7 +148,7 @@ export function normalizeLineEndingsAll(text: string, lineEnding: LineEnding): s
 }
 
 /**
- * Encode document text to bytes for all 5 Windows 10 Notepad / RE:Notepad encodings.
+ * Encode document text to bytes for all 5 Windows Notepad encodings.
  */
 export function encodeTextFull(
   text: string,
@@ -204,7 +204,7 @@ export function encodeTextFull(
 }
 
 /**
- * Classic Windows Notepad `.LOG` diary rule (RE:Notepad text.rs):
+ * Classic Windows Notepad `.LOG` diary rule:
  * Exact case-sensitive prefix ".LOG" at the very start of the file.
  */
 export function isLogFile(text: string): boolean {
@@ -229,7 +229,7 @@ export function formatNotepadTimestamp(
 }
 
 // ---------------------------------------------------------------------------
-// Line commands (exact port of RE:Notepad lines.rs)
+// Line & indentation helpers
 // ---------------------------------------------------------------------------
 
 function lineStart(text: string, idx: number): number {
@@ -253,7 +253,7 @@ function touchedBlock(text: string, selStart: number, selEnd: number): [number, 
 }
 
 /**
- * Detect the indentation unit of a file (exact port of RE:Notepad lines.rs::indent_unit).
+ * Detect the indentation unit of a file.
  * Scans up to 10,000 lines; returns spaces of most common step (2..=8) or "\t".
  */
 export function detectIndentUnit(text: string): string {
@@ -371,7 +371,7 @@ export function indentLines(
 
 /**
  * Ctrl+D: Duplicate the current line or all lines touched by selection right below them,
- * moving the caret/selection into the newly inserted copy (RE:Notepad lines.rs::duplicate).
+ * moving the caret/selection into the newly inserted copy.
  */
 export function duplicateLines(text: string, selStart: number, selEnd: number): EditResult {
   const [start, end] = touchedBlock(text, selStart, selEnd);
@@ -387,7 +387,7 @@ export function duplicateLines(text: string, selStart: number, selEnd: number): 
 
 /**
  * Matching bracket at caret: checks the character immediately before the caret first,
- * then the character at the caret, for (), [], {} (RE:Notepad lines.rs::match_bracket).
+ * then the character at the caret, for (), [], {}.
  */
 export function matchBracket(text: string, caret: number): [number, number] | null {
   const LIMIT = 1 << 20;
@@ -431,7 +431,7 @@ export function matchBracket(text: string, caret: number): [number, number] | nu
 }
 
 // ---------------------------------------------------------------------------
-// JSON formatting (RE:Notepad json.rs)
+// JSON formatting
 // ---------------------------------------------------------------------------
 
 /** Only `.json` files (never `.jsonl` or `.ndjson`, which keep one record per line). */
@@ -481,7 +481,7 @@ export function formatJsonStrict(text: string): JsonFormatResult {
 }
 
 // ---------------------------------------------------------------------------
-// YAML Front Matter table extraction (RE:Notepad frontmatter.rs + markdown.rs)
+// YAML Front Matter table extraction
 // ---------------------------------------------------------------------------
 
 /**
@@ -504,7 +504,7 @@ export function extractFrontMatter(markdown: string): ParsedFrontMatter | null {
   if (closeIdx <= 1) return null;
 
   const fmLines = lines.slice(1, closeIdx);
-  // Reject blank first line (RE:Notepad markdown.rs rule: `---\n\ntitle: x\n---` stays horizontal rules)
+  // Reject blank first line (`---\n\ntitle: x\n---` stays horizontal rules)
   if (!fmLines[0].trim() || fmLines[0].startsWith('\t')) return null;
 
   const entries: FrontMatterEntry[] = [];

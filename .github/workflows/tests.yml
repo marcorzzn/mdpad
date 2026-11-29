@@ -46,18 +46,29 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-  native-win32-tests:
-    name: Native Rust + Win32 Unit Tests (windows-latest)
+  desktop-tauri-check:
+    name: Native Desktop Rust Check (windows-latest)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Build minimal frontend dist for Tauri check
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          npm run build
 
       - name: Setup Rust MSVC toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Run cargo test (encoding, .LOG, JSON, frontmatter, lines, Markdown RTF)
-        working-directory: native
-        run: cargo test
+      - name: Run cargo check on src-tauri
+        working-directory: src-tauri
+        run: cargo check

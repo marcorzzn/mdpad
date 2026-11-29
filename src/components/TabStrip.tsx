@@ -11,7 +11,7 @@ interface TabStripProps {
   onNewTab: () => void;
 }
 
-export const TabStrip: React.FC<TabStripProps> = ({
+export const TabStrip: React.FC<TabStripProps> = React.memo(({
   tabs,
   activeTabId,
   onSelectTab,
@@ -106,4 +106,4 @@ export const TabStrip: React.FC<TabStripProps> = ({
       </button>
     </div>
   );
-};
+});

@@ -409,7 +409,7 @@ export const TRANSLATIONS: Record<SupportedLocale, TranslationBundle> = {
     prefsMatrixTitle: 'Compatibilità universale delle note e dei Post-it cartella',
     prefsKitTitle: 'Kit Windows, CLI MarkItDown & Build GitHub Actions (ZIP / .EXE)',
     prefsGhActionsNote:
-      'GitHub Actions compila l’eseguibile nativo Rust + Win32 (~700 KB, architettura RE:Notepad): MDPad-1.0.0-setup.exe (installer Inno Setup per utente senza UAC), MDPad-1.0.0-portable.zip (nessun dropper auto-estraente in %TEMP%) e SHA256SUMS.txt, con supporto firma Authenticode opzionale.',
+      'GitHub Actions compila automaticamente MDPad di Marco Razzano per Windows (MDPad-1.0.0-setup.exe per utente senza UAC + MDPad-1.0.0-portable.zip), Android (MDPad-1.0.0-android.apk), Linux e macOS con SHA256SUMS.txt e firma Open Source opzionale (SignPath / PFX / Keystore).',
     prefsShortcutsTitle: 'Scorciatoie da tastiera (stile Blocco Note)',
 
     noticeSaved: 'Salvato',
@@ -591,7 +591,7 @@ export const TRANSLATIONS: Record<SupportedLocale, TranslationBundle> = {
     prefsMatrixTitle: 'Cross-platform compatibility for notes and folder Post-its',
     prefsKitTitle: 'Windows Kit, MarkItDown CLI & GitHub Actions (ZIP / .EXE)',
     prefsGhActionsNote:
-      'GitHub Actions builds the native Rust + Win32 executable (~700 KB, RE:Notepad architecture): MDPad-1.0.0-setup.exe (per-user Inno Setup installer, no UAC), MDPad-1.0.0-portable.zip (no self-extracting %TEMP% dropper), and SHA256SUMS.txt, with optional Authenticode signing.',
+      'GitHub Actions automatically builds MDPad by Marco Razzano for Windows (per-user MDPad-1.0.0-setup.exe + MDPad-1.0.0-portable.zip), Android (MDPad-1.0.0-android.apk), Linux, and macOS with SHA256SUMS.txt and optional Open-Source signing (SignPath / PFX / Keystore).',
     prefsShortcutsTitle: 'Keyboard shortcuts (Notepad style)',
 
     noticeSaved: 'Saved',
@@ -773,7 +773,7 @@ export const TRANSLATIONS: Record<SupportedLocale, TranslationBundle> = {
     prefsMatrixTitle: 'Compatibilidad universal de notas y Post-its de carpeta',
     prefsKitTitle: 'Kit Windows, CLI MarkItDown y GitHub Actions (ZIP / .EXE)',
     prefsGhActionsNote:
-      'GitHub Actions compila el ejecutable nativo Rust + Win32 (~700 KB, arquitectura RE:Notepad): MDPad-1.0.0-setup.exe (instalador Inno Setup por usuario sin UAC), MDPad-1.0.0-portable.zip (sin autoextración en %TEMP%) y SHA256SUMS.txt, con firma Authenticode opcional.',
+      'GitHub Actions compila automáticamente MDPad de Marco Razzano para Windows (MDPad-1.0.0-setup.exe por usuario sin UAC + MDPad-1.0.0-portable.zip), Android (MDPad-1.0.0-android.apk), Linux y macOS con SHA256SUMS.txt y firma Open Source opcional (SignPath / PFX / Keystore).',
     prefsShortcutsTitle: 'Atajos de teclado (estilo Bloc de notas)',
 
     noticeSaved: 'Guardado',
@@ -955,7 +955,7 @@ export const TRANSLATIONS: Record<SupportedLocale, TranslationBundle> = {
     prefsMatrixTitle: 'Compatibilité universelle des notes et Post-its de dossier',
     prefsKitTitle: 'Kit Windows, CLI MarkItDown & GitHub Actions (ZIP / .EXE)',
     prefsGhActionsNote:
-      'GitHub Actions compile l’exécutable natif Rust + Win32 (~700 Ko, architecture RE:Notepad) : MDPad-1.0.0-setup.exe (installeur Inno Setup par utilisateur sans UAC), MDPad-1.0.0-portable.zip (sans auto-extraction dans %TEMP%) et SHA256SUMS.txt, avec signature Authenticode optionnelle.',
+      'GitHub Actions compile automatiquement MDPad de Marco Razzano pour Windows (MDPad-1.0.0-setup.exe par utilisateur sans UAC + MDPad-1.0.0-portable.zip), Android (MDPad-1.0.0-android.apk), Linux et macOS avec SHA256SUMS.txt et signature Open Source optionnelle (SignPath / PFX / Keystore).',
     prefsShortcutsTitle: 'Raccourcis clavier (style Bloc-notes)',
 
     noticeSaved: 'Enregistré',
@@ -1137,7 +1137,7 @@ export const TRANSLATIONS: Record<SupportedLocale, TranslationBundle> = {
     prefsMatrixTitle: 'Plattformübergreifende Kompatibilität für Notizen & Ordner-Post-its',
     prefsKitTitle: 'Windows-Kit, MarkItDown CLI & GitHub Actions (ZIP / .EXE)',
     prefsGhActionsNote:
-      'GitHub Actions erstellt die native Rust + Win32-EXE (~700 KB, RE:Notepad-Architektur): MDPad-1.0.0-setup.exe (Inno-Setup-Installer pro Benutzer ohne UAC), MDPad-1.0.0-portable.zip (ohne selbstextrahierenden %TEMP%-Dropper) und SHA256SUMS.txt, mit optionaler Authenticode-Signatur.',
+      'GitHub Actions erstellt automatisch MDPad von Marco Razzano für Windows (MDPad-1.0.0-setup.exe pro Benutzer ohne UAC + MDPad-1.0.0-portable.zip), Android (MDPad-1.0.0-android.apk), Linux und macOS mit SHA256SUMS.txt und optionaler Open-Source-Signatur (SignPath / PFX / Keystore).',
     prefsShortcutsTitle: 'Tastenkürzel (Editor-Stil)',
 
     noticeSaved: 'Gespeichert',

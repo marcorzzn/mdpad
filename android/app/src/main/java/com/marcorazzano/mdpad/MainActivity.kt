@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -20,6 +21,7 @@ import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 
 /**
  * MDPad for Android — Author: Marco Razzano (MIT License)
@@ -31,7 +33,12 @@ import java.io.ByteArrayOutputStream
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private val ioExecutor = Executors.newFixedThreadPool(2)
+
+    @Volatile
     private var pendingIntentPayloadJson: String? = null
+
+    @Volatile
     private var pageLoaded = false
 
     private var pendingOpenFileRequestId: String? = null
@@ -49,11 +56,13 @@ class MainActivity : AppCompatActivity() {
                 return@registerForActivityResult
             }
             tryPersistUriPermission(uri, write = true)
-            try {
-                val payload = readUriAsJsonPayload(uri)
-                resolveJs(reqId, payload.toString())
-            } catch (e: Exception) {
-                rejectJs(reqId, e.message ?: "Impossibile leggere il file selezionato.")
+            ioExecutor.execute {
+                try {
+                    val payload = readUriAsJsonPayload(uri)
+                    resolveJs(reqId, payload.toString())
+                } catch (e: Exception) {
+                    rejectJs(reqId, e.message ?: "Impossibile leggere il file selezionato.")
+                }
             }
         }
 
@@ -69,18 +78,20 @@ class MainActivity : AppCompatActivity() {
                 return@registerForActivityResult
             }
             tryPersistUriPermission(uri, write = true)
-            try {
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                    out.write(bytes)
-                    out.flush()
-                } ?: throw IllegalStateException("Stream di scrittura non disponibile.")
-                val payload = JSONObject()
-                    .put("name", queryDisplayName(uri) ?: "documento.md")
-                    .put("uri", uri.toString())
-                resolveJs(reqId, payload.toString())
-            } catch (e: Exception) {
-                rejectJs(reqId, e.message ?: "Errore salvataggio documento.")
+            ioExecutor.execute {
+                try {
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    } ?: throw IllegalStateException("Stream di scrittura non disponibile.")
+                    val payload = JSONObject()
+                        .put("name", queryDisplayName(uri) ?: "documento.md")
+                        .put("uri", uri.toString())
+                    resolveJs(reqId, payload.toString())
+                } catch (e: Exception) {
+                    rejectJs(reqId, e.message ?: "Errore salvataggio documento.")
+                }
             }
         }
 
@@ -93,7 +104,7 @@ class MainActivity : AppCompatActivity() {
                 return@registerForActivityResult
             }
             tryPersistUriPermission(treeUri, write = true)
-            Thread {
+            ioExecutor.execute {
                 try {
                     val rootDoc = DocumentFile.fromTreeUri(this, treeUri)
                         ?: throw IllegalStateException("Impossibile aprire la cartella.")
@@ -108,7 +119,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                     rejectJs(reqId, e.message ?: "Errore scansione cartella Android.")
                 }
-            }.start()
+            }
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -121,13 +132,17 @@ class MainActivity : AppCompatActivity() {
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
 
-        webView = WebView(this)
+        webView = WebView(this).apply {
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
         setContentView(webView)
 
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
             allowFileAccess = false
             allowContentAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -158,13 +173,16 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("https://appassets.androidplatform.net/index.html")
     }
 
+    override fun onDestroy() {
+        ioExecutor.shutdownNow()
+        webView.destroy()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
-        if (pageLoaded) {
-            deliverPendingIntentIfAny()
-        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -174,10 +192,13 @@ class MainActivity : AppCompatActivity() {
             Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
                 val uri = intent.data ?: return
                 tryPersistUriPermission(uri, write = true)
-                try {
-                    pendingIntentPayloadJson = readUriAsJsonPayload(uri).toString()
-                } catch (_: Exception) {
-                    // Ignore unreadable external intent
+                ioExecutor.execute {
+                    try {
+                        pendingIntentPayloadJson = readUriAsJsonPayload(uri).toString()
+                        if (pageLoaded) deliverPendingIntentIfAny()
+                    } catch (_: Exception) {
+                        // Ignore unreadable external intent
+                    }
                 }
             }
             Intent.ACTION_SEND -> {
@@ -188,9 +209,12 @@ class MainActivity : AppCompatActivity() {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
                 if (streamUri != null) {
-                    try {
-                        pendingIntentPayloadJson = readUriAsJsonPayload(streamUri).toString()
-                    } catch (_: Exception) {
+                    ioExecutor.execute {
+                        try {
+                            pendingIntentPayloadJson = readUriAsJsonPayload(streamUri).toString()
+                            if (pageLoaded) deliverPendingIntentIfAny()
+                        } catch (_: Exception) {
+                        }
                     }
                 } else {
                     val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -201,6 +225,7 @@ class MainActivity : AppCompatActivity() {
                             .put("uri", "")
                             .put("base64", b64)
                             .toString()
+                        if (pageLoaded) deliverPendingIntentIfAny()
                     }
                 }
             }
@@ -211,10 +236,12 @@ class MainActivity : AppCompatActivity() {
         val json = pendingIntentPayloadJson ?: return
         val quoted = JSONObject.quote(json)
         runOnUiThread {
-            webView.evaluateJavascript(
-                "if (window.__mdpadAndroidOnIntentFile) { window.__mdpadAndroidOnIntentFile($quoted); }",
-                null
-            )
+            if (!isDestroyed) {
+                webView.evaluateJavascript(
+                    "if (window.__mdpadAndroidOnIntentFile) { window.__mdpadAndroidOnIntentFile($quoted); }",
+                    null
+                )
+            }
         }
     }
 
@@ -242,8 +269,8 @@ class MainActivity : AppCompatActivity() {
         val input = contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("Impossibile aprire lo stream del file.")
         input.use { stream ->
-            val buffer = ByteArrayOutputStream()
-            val chunk = ByteArray(16384)
+            val buffer = ByteArrayOutputStream(65536)
+            val chunk = ByteArray(65536)
             while (true) {
                 val read = stream.read(chunk)
                 if (read <= 0) break
@@ -294,10 +321,12 @@ class MainActivity : AppCompatActivity() {
         val reqQuoted = JSONObject.quote(requestId)
         val payloadQuoted = JSONObject.quote(payloadJson)
         runOnUiThread {
-            webView.evaluateJavascript(
-                "window.__mdpadAndroidResolve && window.__mdpadAndroidResolve($reqQuoted, $payloadQuoted);",
-                null
-            )
+            if (!isDestroyed) {
+                webView.evaluateJavascript(
+                    "window.__mdpadAndroidResolve && window.__mdpadAndroidResolve($reqQuoted, $payloadQuoted);",
+                    null
+                )
+            }
         }
     }
 
@@ -305,10 +334,12 @@ class MainActivity : AppCompatActivity() {
         val reqQuoted = JSONObject.quote(requestId)
         val msgQuoted = JSONObject.quote(message)
         runOnUiThread {
-            webView.evaluateJavascript(
-                "window.__mdpadAndroidReject && window.__mdpadAndroidReject($reqQuoted, $msgQuoted);",
-                null
-            )
+            if (!isDestroyed) {
+                webView.evaluateJavascript(
+                    "window.__mdpadAndroidReject && window.__mdpadAndroidReject($reqQuoted, $msgQuoted);",
+                    null
+                )
+            }
         }
     }
 
@@ -331,7 +362,7 @@ class MainActivity : AppCompatActivity() {
             mimeType: String
         ) {
             if (uriOrEmpty.isNotBlank()) {
-                Thread {
+                ioExecutor.execute {
                     try {
                         val uri = Uri.parse(uriOrEmpty)
                         val bytes = Base64.decode(base64, Base64.DEFAULT)
@@ -347,7 +378,7 @@ class MainActivity : AppCompatActivity() {
                         // Fallback to native Android "Save As" dialog if original URI is read-only
                         launchCreateDocument(requestId, suggestedName, base64, mimeType)
                     }
-                }.start()
+                }
             } else {
                 launchCreateDocument(requestId, suggestedName, base64, mimeType)
             }
@@ -382,7 +413,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun readDocumentUri(requestId: String, uriStr: String) {
-            Thread {
+            ioExecutor.execute {
                 try {
                     val uri = Uri.parse(uriStr)
                     val bytes = readUriBytes(uri)
@@ -391,7 +422,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                     rejectJs(requestId, e.message ?: "Errore lettura file Android.")
                 }
-            }.start()
+            }
         }
 
         @JavascriptInterface
@@ -402,7 +433,7 @@ class MainActivity : AppCompatActivity() {
             base64: String,
             mimeType: String
         ) {
-            Thread {
+            ioExecutor.execute {
                 try {
                     val treeUri = Uri.parse(treeUriStr)
                     val rootDoc = DocumentFile.fromTreeUri(this@MainActivity, treeUri)
@@ -424,7 +455,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                     rejectJs(requestId, e.message ?: "Errore scrittura file nella cartella Android.")
                 }
-            }.start()
+            }
         }
 
         @JavascriptInterface

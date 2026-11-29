@@ -33,7 +33,7 @@ const IS_STANDALONE_EXE = detectStandaloneSea();
 const RUNTIME_DIR = IS_STANDALONE_EXE
   ? path.dirname(process.execPath)
   : process.env.MDPAD_RUNTIME_DIR || path.dirname(fileURLToPath(import.meta.url));
-let activeSamplesDir = path.join(RUNTIME_DIR, 'public', 'samples');
+let activeSamplesDir = path.join(RUNTIME_DIR, 'samples');
 const PORT = Number(process.env.PORT || 3000);
 const HOST = IS_STANDALONE_EXE ? '127.0.0.1' : '0.0.0.0';
 

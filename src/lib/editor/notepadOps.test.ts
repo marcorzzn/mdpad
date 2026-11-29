@@ -16,9 +16,9 @@ import {
   isOneLineJson,
   matchBracket,
   spacesForTab,
-} from './renotepadOps';
+} from './notepadOps';
 
-test('encoding detection follows Windows 10 Notepad & RE:Notepad rules', () => {
+test('encoding detection follows Windows Notepad & MDPad rules', () => {
   assert.equal(detectEncoding(new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69])), 'UTF-8-BOM');
   assert.equal(detectEncoding(new Uint8Array([0xff, 0xfe, 0x68, 0x00, 0x69, 0x00])), 'UTF-16 LE');
   assert.equal(detectEncoding(new Uint8Array([0xfe, 0xff, 0x00, 0x68, 0x00, 0x69])), 'UTF-16 BE');
@@ -65,7 +65,7 @@ test('.LOG exact prefix detection and timestamp formatting', () => {
   assert.equal(bareStamp.includes('\n'), false);
 });
 
-test('detectIndentUnit, spacesForTab, and indentLines match RE:Notepad lines.rs', () => {
+test('detectIndentUnit, spacesForTab, and indentLines handle mixed indentation', () => {
   assert.equal(detectIndentUnit('{\n  "a": {\n    "b": 1\n  }\n}'), '  ');
   assert.equal(detectIndentUnit('{\n    "a": 1,\n    "b": 2\n}'), '    ');
   assert.equal(detectIndentUnit('{\n\t"a": 1\n}'), '\t');
@@ -88,7 +88,7 @@ test('detectIndentUnit, spacesForTab, and indentLines match RE:Notepad lines.rs'
   assert.equal(out.value, 'a\n  b\nc\nd');
 });
 
-test('duplicateLines (Ctrl+D) and matchBracket match RE:Notepad lines.rs', () => {
+test('duplicateLines (Ctrl+D) and matchBracket locate matching delimiters accurately', () => {
   const dup = duplicateLines('one\ntwo\nthree', 5, 5);
   assert.equal(dup.value, 'one\ntwo\ntwo\nthree');
   assert.equal(dup.selectionStart, 9);

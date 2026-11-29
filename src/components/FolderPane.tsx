@@ -80,7 +80,7 @@ platforms: [Windows, macOS, Linux, Android, PWA]
 2. **Motore MarkItDown 100% offline**: Converte DOCX, XLSX, PPTX, PDF, HTML, EPUB, RSS, CSV, IPYNB e ZIP anche senza server locale.
 3. **Post-it per cartelle**: Genera e salva direttamente \`_POST-IT.md\`, \`desktop.ini\` e \`.directory\` nella cartella selezionata.
 4. **App Android dedicata**: Registrata come editor predefinito per aprire, modificare e creare file \`.md\`.
-5. **Logiche RE:Notepad**: 5 codifiche Windows, \`CRLF/LF/CR\`, diario \`.LOG\`, JSON auto-format, YAML Front Matter e Alert GitHub.
+5. **Motore Notepad avanzato**: 5 codifiche Windows, \`CRLF/LF/CR\`, diario \`.LOG\`, JSON auto-format, YAML Front Matter e Alert GitHub.
 `,
     },
     {

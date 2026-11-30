@@ -65,6 +65,7 @@ export interface AndroidBridge {
     mimeType: string
   ) => void;
   getPendingIntentFile: () => string;
+  setThemeMode?: (mode: string) => void;
 }
 
 interface TauriInternals {
@@ -693,4 +694,24 @@ export function subscribeIncomingLaunchFiles(
   return () => {
     for (const fn of cleanups) fn();
   };
+}
+
+export function syncNativeTheme(
+  themePref: 'system' | 'light' | 'dark' | 'high-contrast',
+  effectiveTheme: 'light' | 'dark' | 'high-contrast'
+): void {
+  if (typeof window === 'undefined') return;
+  const w = window as unknown as GlobalEnvLike;
+  const platform = detectRuntimePlatform();
+
+  if (platform === 'tauri') {
+    const tauriArg = themePref === 'system' ? 'system' : effectiveTheme;
+    void tauriInvoke('set_window_theme', { theme: tauriArg }).catch(() => {});
+  } else if (platform === 'android') {
+    try {
+      w.MDPadAndroid?.setThemeMode?.(effectiveTheme);
+    } catch {
+      // Ignore if running on older bridge
+    }
+  }
 }

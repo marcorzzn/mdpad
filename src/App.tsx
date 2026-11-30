@@ -11,7 +11,14 @@ import React, {
 import type { WorkspaceNode } from './components/FolderPane';
 import { FormattingBar } from './components/FormattingBar';
 import { MarkdownPreview } from './components/MarkdownPreview';
-import { MenuBar } from './components/MenuBar';
+import { MenuBar, type MenuActions } from './components/MenuBar';
+import {
+  MobileBottomBar,
+  MobileMenuDrawer,
+  MobileTabsSheet,
+  MobileTopBar,
+} from './components/MobileChrome';
+import { RichMarkdownEditor, type RichEditorHandle } from './components/RichMarkdownEditor';
 import { StatusBar } from './components/StatusBar';
 import { TabStrip } from './components/TabStrip';
 
@@ -83,6 +90,7 @@ import {
   matchBracket,
   spacesForTab,
 } from './lib/editor/notepadOps';
+import { resolveInitialViewMode } from './lib/editor/richMarkdown';
 import { I18nProvider } from './lib/i18n/I18nContext';
 import { resolveLocale, TRANSLATIONS } from './lib/i18n/translations';
 import {
@@ -91,6 +99,7 @@ import {
   readWorkspaceNodeBytes,
   saveNativeFile,
   subscribeIncomingLaunchFiles,
+  syncNativeTheme,
   type NativeFolderContext,
   type NativeOpenedFile,
 } from './lib/fs/nativeFs';
@@ -108,6 +117,7 @@ interface SavedPrefs {
   theme: AppTheme;
   language: LanguagePreference;
   viewMode: ViewMode;
+  mobileDefaultView: ViewMode;
   wordWrap: boolean;
   showOutline: boolean;
   showStatusBar: boolean;
@@ -120,6 +130,7 @@ const DEFAULT_PREFS: SavedPrefs = {
   theme: 'system',
   language: 'system',
   viewMode: 'split',
+  mobileDefaultView: 'preview',
   wordWrap: true,
   showOutline: false,
   showStatusBar: true,
@@ -128,13 +139,17 @@ const DEFAULT_PREFS: SavedPrefs = {
   aiEnabled: false,
 };
 
-function loadPrefs(): SavedPrefs {
+function loadPrefs(): { prefs: SavedPrefs; hasSavedViewMode: boolean } {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return DEFAULT_PREFS;
-    return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<SavedPrefs>) };
+    if (!raw) return { prefs: DEFAULT_PREFS, hasSavedViewMode: false };
+    const parsed = JSON.parse(raw) as Partial<SavedPrefs>;
+    return {
+      prefs: { ...DEFAULT_PREFS, ...parsed },
+      hasSavedViewMode: typeof parsed.viewMode === 'string',
+    };
   } catch {
-    return DEFAULT_PREFS;
+    return { prefs: DEFAULT_PREFS, hasSavedViewMode: false };
   }
 }
 
@@ -185,7 +200,8 @@ function loadInitialTabs(restore: boolean): {
 }
 
 export default function App() {
-  const initialPrefs = useMemo(() => loadPrefs(), []);
+  const loadedPrefs = useMemo(() => loadPrefs(), []);
+  const initialPrefs = loadedPrefs.prefs;
   const initialSession = useMemo(
     () => loadInitialTabs(initialPrefs.sessionRestore),
     [initialPrefs.sessionRestore]
@@ -203,7 +219,20 @@ export default function App() {
   const [languagePref, setLanguagePref] = useState<LanguagePreference>(initialPrefs.language);
   const [systemLangVersion, setSystemLangVersion] = useState<number>(0);
 
-  const [viewMode, setViewMode] = useState<ViewMode>(initialPrefs.viewMode);
+  const [mobileDefaultView, setMobileDefaultView] = useState<ViewMode>(
+    initialPrefs.mobileDefaultView
+  );
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 || detectRuntimePlatform() === 'android');
+    return resolveInitialViewMode({
+      isMobile,
+      savedViewMode: initialPrefs.viewMode,
+      mobileDefaultView: initialPrefs.mobileDefaultView,
+      hasExplicitSavedViewMode: loadedPrefs.hasSavedViewMode,
+    });
+  });
   const [wordWrap, setWordWrap] = useState<boolean>(initialPrefs.wordWrap);
   const [showFolderPane, setShowFolderPane] = useState<boolean>(false);
   const [showOutline, setShowOutline] = useState<boolean>(initialPrefs.showOutline);
@@ -212,6 +241,11 @@ export default function App() {
   const [sessionRestore, setSessionRestore] = useState<boolean>(initialPrefs.sessionRestore);
   const [aiEnabled, setAiEnabled] = useState<boolean>(initialPrefs.aiEnabled);
   const [aiBusy, setAiBusy] = useState<boolean>(false);
+
+  // Mobile-specific drawer / sheet / accessory states
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileTabsOpen, setMobileTabsOpen] = useState(false);
+  const [mobileFormatBarOpen, setMobileFormatBarOpen] = useState(false);
 
   const [cursorPos, setCursorPos] = useState<number>(0);
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number }>({
@@ -241,6 +275,7 @@ export default function App() {
   const [activeFolder, setActiveFolder] = useState<NativeFolderContext | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const richEditorRef = useRef<RichEditorHandle | null>(null);
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const openLocalInputRef = useRef<HTMLInputElement | null>(null);
   const syncingScrollRef = useRef<'editor' | 'preview' | null>(null);
@@ -285,13 +320,27 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Apply resolved theme classes to <html>
+  // Apply resolved theme classes to <html>, <meta name="theme-color">, and native OS chrome (Tauri + Android)
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'high-contrast');
     if (effectiveTheme === 'dark') root.classList.add('dark');
     if (effectiveTheme === 'high-contrast') root.classList.add('high-contrast');
-  }, [effectiveTheme]);
+
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute(
+        'content',
+        effectiveTheme === 'high-contrast'
+          ? '#000000'
+          : effectiveTheme === 'dark'
+            ? '#181c22'
+            : '#eef1f5'
+      );
+    }
+
+    syncNativeTheme(theme, effectiveTheme);
+  }, [theme, effectiveTheme]);
 
   // Notify if an auto-saved snapshot was recovered after a crash/reload
   useEffect(() => {
@@ -307,6 +356,7 @@ export default function App() {
         theme,
         language: languagePref,
         viewMode,
+        mobileDefaultView,
         wordWrap,
         showOutline,
         showStatusBar,
@@ -322,6 +372,7 @@ export default function App() {
     theme,
     languagePref,
     viewMode,
+    mobileDefaultView,
     wordWrap,
     showOutline,
     showStatusBar,
@@ -908,6 +959,13 @@ export default function App() {
 
   const handleWrapSelection = useCallback(
     (before: string, after = before, placeholder = 'testo') => {
+      if (viewMode === 'preview' && richEditorRef.current) {
+        if (before === '**') richEditorRef.current.applyCommand('bold');
+        else if (before === '*') richEditorRef.current.applyCommand('italic');
+        else if (before === '~~') richEditorRef.current.applyCommand('strike');
+        else if (before.startsWith('```')) richEditorRef.current.applyCommand('code');
+        return;
+      }
       const el = textareaRef.current;
       const start = el ? el.selectionStart : activeTab.content.length;
       const end = el ? el.selectionEnd : activeTab.content.length;
@@ -916,11 +974,18 @@ export default function App() {
         activeTab.content.slice(0, start) + before + selected + after + activeTab.content.slice(end);
       setEditorTextAndSelection(next, start + before.length, start + before.length + selected.length);
     },
-    [activeTab.content, setEditorTextAndSelection]
+    [activeTab.content, setEditorTextAndSelection, viewMode]
   );
 
   const handlePrefixLine = useCallback(
     (prefix: string) => {
+      if (viewMode === 'preview' && richEditorRef.current) {
+        if (prefix === '# ') richEditorRef.current.applyCommand('h1');
+        else if (prefix === '## ') richEditorRef.current.applyCommand('h2');
+        else if (prefix === '- [ ] ') richEditorRef.current.applyCommand('checklist');
+        else if (prefix === '- ') richEditorRef.current.applyCommand('ul');
+        return;
+      }
       const el = textareaRef.current;
       const start = el ? el.selectionStart : 0;
       const lineStart = activeTab.content.lastIndexOf('\n', start - 1) + 1;
@@ -928,19 +993,27 @@ export default function App() {
         activeTab.content.slice(0, lineStart) + prefix + activeTab.content.slice(lineStart);
       setEditorTextAndSelection(next, start + prefix.length, start + prefix.length);
     },
-    [activeTab.content, setEditorTextAndSelection]
+    [activeTab.content, setEditorTextAndSelection, viewMode]
   );
 
   const handleClearFormatting = useCallback(() => {
+    if (viewMode === 'preview' && richEditorRef.current) {
+      richEditorRef.current.applyCommand('clear');
+      return;
+    }
     const el = textareaRef.current;
     const start = el ? el.selectionStart : 0;
     const end = el ? el.selectionEnd : 0;
     const res = clearMarkdownFormatting(activeTab.content, start, end);
     setEditorTextAndSelection(res.value, res.selectionStart, res.selectionEnd);
-  }, [activeTab.content, setEditorTextAndSelection]);
+  }, [activeTab.content, setEditorTextAndSelection, viewMode]);
 
   const handleInsertAtCursor = useCallback(
     (snippet: string) => {
+      if (viewMode === 'preview' && richEditorRef.current) {
+        richEditorRef.current.insertMarkdownSnippet(snippet);
+        return;
+      }
       const el = textareaRef.current;
       const start = el ? el.selectionStart : activeTab.content.length;
       const end = el ? el.selectionEnd : activeTab.content.length;
@@ -950,17 +1023,83 @@ export default function App() {
       const pos = start + inserted.length;
       setEditorTextAndSelection(next, pos, pos);
     },
-    [activeTab.content, setEditorTextAndSelection]
+    [activeTab.content, setEditorTextAndSelection, viewMode]
   );
 
   const handleInsertDateTime = useCallback(() => {
     const formatted = formatNotepadTimestamp(new Date(), locale === 'it' ? 'it-IT' : 'en-US', false);
+    if (viewMode === 'preview' && richEditorRef.current) {
+      richEditorRef.current.insertMarkdownSnippet(formatted);
+      return;
+    }
     const el = textareaRef.current;
     const start = el ? el.selectionStart : activeTab.content.length;
     const end = el ? el.selectionEnd : activeTab.content.length;
     const next = activeTab.content.slice(0, start) + formatted + activeTab.content.slice(end);
     setEditorTextAndSelection(next, start + formatted.length, start + formatted.length);
-  }, [activeTab.content, locale, setEditorTextAndSelection]);
+  }, [activeTab.content, locale, setEditorTextAndSelection, viewMode]);
+
+  const handleRichChangeMarkdown = useCallback(
+    (nextMarkdown: string) => {
+      updateActiveTab((tab) => ({ ...tab, content: nextMarkdown }));
+    },
+    [updateActiveTab]
+  );
+
+  const handleMobileFormatAction = useCallback(
+    (
+      action:
+        | 'h1'
+        | 'h2'
+        | 'bold'
+        | 'italic'
+        | 'strike'
+        | 'ul'
+        | 'checklist'
+        | 'code'
+        | 'table'
+        | 'clear'
+        | 'find'
+    ) => {
+      switch (action) {
+        case 'h1':
+          handlePrefixLine('# ');
+          break;
+        case 'h2':
+          handlePrefixLine('## ');
+          break;
+        case 'bold':
+          handleWrapSelection('**', '**', 'testo');
+          break;
+        case 'italic':
+          handleWrapSelection('*', '*', 'testo');
+          break;
+        case 'strike':
+          handleWrapSelection('~~', '~~', 'testo');
+          break;
+        case 'ul':
+          handlePrefixLine('- ');
+          break;
+        case 'checklist':
+          handlePrefixLine('- [ ] ');
+          break;
+        case 'code':
+          handleWrapSelection('```\n', '\n```', 'codice');
+          break;
+        case 'table':
+          setTableOpen(true);
+          break;
+        case 'clear':
+          handleClearFormatting();
+          break;
+        case 'find':
+          setFindOpen(true);
+          setShowReplace(false);
+          break;
+      }
+    },
+    [handleClearFormatting, handlePrefixLine, handleWrapSelection]
+  );
 
   const handleDuplicateLine = useCallback(() => {
     const el = textareaRef.current;
@@ -1341,6 +1480,41 @@ export default function App() {
     setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   }, [effectiveTheme]);
 
+  const menuActions: MenuActions = {
+    onNewTab: handleNewTab,
+    onOpenLocalFile: triggerOpenFile,
+    onOpenMarkItDown: () => setMarkitdownOpen(true),
+    onSaveMd: () => void handleSaveMd(),
+    onExportHtml: handleExportHtml,
+    onOpenPrintPreview: () => setPrintPreviewOpen(true),
+    onPrintPdf: () => window.print(),
+    onCloseActiveTab: () => handleCloseTab(activeTab.id),
+    onOpenFind: (withReplace) => {
+      setFindOpen(true);
+      setShowReplace(withReplace);
+    },
+    onOpenGoToLine: () => setGoToLineOpen(true),
+    onDuplicateLine: handleDuplicateLine,
+    onFormatJson: handleFormatJson,
+    onClearFormatting: handleClearFormatting,
+    onOpenTableDialog: () => setTableOpen(true),
+    onInsertDateTime: handleInsertDateTime,
+    onToggleWordWrap: () => setWordWrap((w) => !w),
+    onChangeEncoding: (enc) => updateActiveTab((tab) => ({ ...tab, encoding: enc })),
+    onChangeLineEnding: (le) => updateActiveTab((tab) => ({ ...tab, lineEnding: le })),
+    onChangeViewMode: setViewMode,
+    onToggleFolderPane: () => setShowFolderPane((f) => !f),
+    onToggleOutline: () => setShowOutline((o) => !o),
+    onToggleStatusBar: () => setShowStatusBar((s) => !s),
+    onChangeTheme: setTheme,
+    onToggleNightMode: handleToggleNightMode,
+    onChangeLanguage: setLanguagePref,
+    onOpenFolderPostIt: () => setFolderModalOpen(true),
+    onOpenCrossPlatform: () => setCrossPlatformOpen(true),
+    onToggleAiEnabled: () => setAiEnabled((a) => !a),
+    onToggleSessionRestore: () => setSessionRestore((r) => !r),
+  };
+
   return (
     <I18nProvider
       locale={locale}
@@ -1348,7 +1522,7 @@ export default function App() {
       setLanguagePref={setLanguagePref}
     >
       <div
-        className="flex h-screen flex-col overflow-hidden"
+        className="flex h-[100dvh] flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--md-bg)', color: 'var(--md-text)' }}
         onWheel={handleEditorWheel}
       >
@@ -1363,7 +1537,18 @@ export default function App() {
           }}
         />
 
-        {/* Row 1: Windows 11 Notepad Tabs */}
+        {/* Mobile Compact App Bar (< 768px) */}
+        <MobileTopBar
+          activeTab={activeTab}
+          tabCount={tabs.length}
+          effectiveTheme={effectiveTheme}
+          onOpenMenu={() => setMobileMenuOpen(true)}
+          onOpenTabsSheet={() => setMobileTabsOpen(true)}
+          onToggleNightMode={handleToggleNightMode}
+          onSaveMd={() => void handleSaveMd()}
+        />
+
+        {/* Desktop Row 1: Windows 11 Notepad Tabs (>= 768px) */}
         <TabStrip
           tabs={tabs}
           activeTabId={activeTab.id}
@@ -1375,7 +1560,7 @@ export default function App() {
           onNewTab={handleNewTab}
         />
 
-        {/* Row 2: Classic Windows Menu Bar + Folder Pane + View Switch + Night Mode + Post-it Cartelle CTA */}
+        {/* Desktop Row 2: Classic Windows Menu Bar + Folder Pane + View Switch + Night Mode + Post-it Cartelle CTA */}
         <MenuBar
           viewMode={viewMode}
           wordWrap={wordWrap}
@@ -1388,43 +1573,10 @@ export default function App() {
           lineEnding={activeTab.lineEnding}
           aiEnabled={aiEnabled}
           sessionRestore={sessionRestore}
-          actions={{
-            onNewTab: handleNewTab,
-            onOpenLocalFile: triggerOpenFile,
-            onOpenMarkItDown: () => setMarkitdownOpen(true),
-            onSaveMd: () => void handleSaveMd(),
-            onExportHtml: handleExportHtml,
-            onOpenPrintPreview: () => setPrintPreviewOpen(true),
-            onPrintPdf: () => window.print(),
-            onCloseActiveTab: () => handleCloseTab(activeTab.id),
-            onOpenFind: (withReplace) => {
-              setFindOpen(true);
-              setShowReplace(withReplace);
-            },
-            onOpenGoToLine: () => setGoToLineOpen(true),
-            onDuplicateLine: handleDuplicateLine,
-            onFormatJson: handleFormatJson,
-            onClearFormatting: handleClearFormatting,
-            onOpenTableDialog: () => setTableOpen(true),
-            onInsertDateTime: handleInsertDateTime,
-            onToggleWordWrap: () => setWordWrap((w) => !w),
-            onChangeEncoding: (enc) => updateActiveTab((tab) => ({ ...tab, encoding: enc })),
-            onChangeLineEnding: (le) => updateActiveTab((tab) => ({ ...tab, lineEnding: le })),
-            onChangeViewMode: setViewMode,
-            onToggleFolderPane: () => setShowFolderPane((f) => !f),
-            onToggleOutline: () => setShowOutline((o) => !o),
-            onToggleStatusBar: () => setShowStatusBar((s) => !s),
-            onChangeTheme: setTheme,
-            onToggleNightMode: handleToggleNightMode,
-            onChangeLanguage: setLanguagePref,
-            onOpenFolderPostIt: () => setFolderModalOpen(true),
-            onOpenCrossPlatform: () => setCrossPlatformOpen(true),
-            onToggleAiEnabled: () => setAiEnabled((a) => !a),
-            onToggleSessionRestore: () => setSessionRestore((r) => !r),
-          }}
+          actions={menuActions}
         />
 
-        {/* Row 3: Slim Markdown Formatting Toolbar */}
+        {/* Desktop Row 3: Slim Markdown Formatting Toolbar */}
         <FormattingBar
           onWrap={handleWrapSelection}
           onPrefixLine={handlePrefixLine}
@@ -1468,13 +1620,19 @@ export default function App() {
             <Suspense fallback={null}>
               <OutlinePanel
                 headings={outline}
-                onJump={handleJumpToHeading}
+                onJump={(heading) => {
+                  handleJumpToHeading(heading);
+                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                    setShowOutline(false);
+                  }
+                }}
                 onClose={() => setShowOutline(false)}
               />
             </Suspense>
           )}
 
-          <div className="relative flex min-w-0 flex-1 overflow-hidden">
+          {/* Split view stacks vertically (top/bottom) on mobile (< md) and side-by-side (left/right) on desktop (>= md) */}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
             {findOpen && (
               <Suspense fallback={null}>
                 <FindReplaceBar
@@ -1498,12 +1656,12 @@ export default function App() {
               </Suspense>
             )}
 
-            {/* Source Editor Pane */}
+            {/* Source Editor Pane (Top half on mobile split, Left half on desktop split, Full in Source mode) */}
             {(viewMode === 'source' || viewMode === 'split') && (
               <section
                 aria-label={t.editorRegionAria}
-                className={`no-print flex min-w-0 flex-1 flex-col ${
-                  viewMode === 'split' ? 'border-r' : ''
+                className={`no-print flex min-h-0 min-w-0 flex-1 flex-col ${
+                  viewMode === 'split' ? 'border-b md:border-r md:border-b-0' : ''
                 }`}
                 style={{
                   backgroundColor: 'var(--md-surface)',
@@ -1511,6 +1669,18 @@ export default function App() {
                   contain: 'layout style',
                 }}
               >
+                {viewMode === 'split' && (
+                  <div
+                    className="flex items-center justify-between border-b px-3 py-1 text-[11px] font-semibold md:hidden"
+                    style={{
+                      backgroundColor: 'var(--md-surface-alt)',
+                      borderColor: 'var(--md-border)',
+                      color: 'var(--md-text-muted)',
+                    }}
+                  >
+                    <span>{t.modeSourceShort}</span>
+                  </div>
+                )}
                 <label htmlFor="mdpad-editor" className="sr-only">
                   {activeTab.title}
                 </label>
@@ -1554,7 +1724,7 @@ export default function App() {
                   onPaste={handleEditorPaste}
                   onScroll={handleEditorScroll}
                   placeholder={t.editorPlaceholder}
-                  className={`md-editor-textarea h-full w-full flex-1 resize-none border-0 p-5 leading-relaxed outline-none sm:px-7 ${
+                  className={`md-editor-textarea h-full w-full flex-1 resize-none border-0 p-4 leading-relaxed outline-none sm:px-7 sm:py-5 ${
                     wordWrap ? 'whitespace-pre-wrap' : 'overflow-x-auto whitespace-pre'
                   }`}
                   style={{
@@ -1566,20 +1736,46 @@ export default function App() {
               </section>
             )}
 
-            {/* Rendered Preview Pane */}
+            {/* Formatted / Preview Pane: Direct WYSIWYG editing in Formatted ('preview') mode; Live Scroll-Sync Preview in Split mode */}
             {(viewMode === 'preview' || viewMode === 'split') && (
               <section
                 aria-label={t.previewRegionAria}
-                className="min-w-0 flex-1 overflow-hidden"
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
               >
-                <MarkdownPreview
-                  markdown={deferredContent}
-                  zoom={zoom}
-                  assets={pastedAssets}
-                  onToggleCheckboxLine={handleToggleCheckboxLine}
-                  scrollRef={previewScrollRef}
-                  onScroll={handlePreviewScroll}
-                />
+                {viewMode === 'split' && (
+                  <div
+                    className="flex items-center justify-between border-b px-3 py-1 text-[11px] font-semibold md:hidden"
+                    style={{
+                      backgroundColor: 'var(--md-surface-alt)',
+                      borderColor: 'var(--md-border)',
+                      color: 'var(--md-text-muted)',
+                    }}
+                  >
+                    <span>{t.modePreviewShort}</span>
+                  </div>
+                )}
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {viewMode === 'preview' ? (
+                    <RichMarkdownEditor
+                      ref={richEditorRef}
+                      markdown={activeTab.content}
+                      zoom={zoom}
+                      readOnly={activeTab.readOnly}
+                      assets={pastedAssets}
+                      onChangeMarkdown={handleRichChangeMarkdown}
+                      scrollRef={previewScrollRef}
+                    />
+                  ) : (
+                    <MarkdownPreview
+                      markdown={deferredContent}
+                      zoom={zoom}
+                      assets={pastedAssets}
+                      onToggleCheckboxLine={handleToggleCheckboxLine}
+                      scrollRef={previewScrollRef}
+                      onScroll={handlePreviewScroll}
+                    />
+                  )}
+                </div>
               </section>
             )}
           </div>
@@ -1589,7 +1785,7 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className="no-print absolute bottom-3 left-1/2 z-40 -translate-x-1/2 rounded-md border px-3.5 py-1.5 text-xs font-medium shadow-md"
+              className="no-print absolute bottom-3 left-1/2 z-40 max-w-[90vw] -translate-x-1/2 truncate rounded-md border px-3.5 py-1.5 text-xs font-medium shadow-md"
               style={{
                 backgroundColor: 'var(--md-surface)',
                 borderColor: 'var(--md-accent)',
@@ -1601,7 +1797,46 @@ export default function App() {
           )}
         </main>
 
-        {/* Bottom Status Bar */}
+        {/* Mobile Thumb-Zone Bottom Bar + Optional 44px Formatting Strip (< 768px) */}
+        <MobileBottomBar
+          viewMode={viewMode}
+          showFormatBar={mobileFormatBarOpen}
+          showFolderPane={showFolderPane}
+          onChangeViewMode={setViewMode}
+          onToggleFormatBar={() => setMobileFormatBarOpen((v) => !v)}
+          onOpenFolderPostIt={() => setFolderModalOpen(true)}
+          onOpenMarkItDown={() => setMarkitdownOpen(true)}
+          onToggleFolderPane={() => setShowFolderPane((f) => !f)}
+          onFormatAction={handleMobileFormatAction}
+        />
+
+        {/* Mobile Bottom Tabs Sheet & Slide-Over Full Menu Drawer */}
+        <MobileTabsSheet
+          open={mobileTabsOpen}
+          tabs={tabs}
+          activeTabId={activeTab.id}
+          onSelectTab={(id) => {
+            setActiveTabId(id);
+            setCursorPos(0);
+          }}
+          onCloseTab={handleCloseTab}
+          onNewTab={handleNewTab}
+          onClose={() => setMobileTabsOpen(false)}
+        />
+
+        <MobileMenuDrawer
+          open={mobileMenuOpen}
+          onClose={() => setMobileMenuOpen(false)}
+          actions={menuActions}
+          theme={theme}
+          mobileDefaultView={mobileDefaultView}
+          onChangeMobileDefaultView={setMobileDefaultView}
+          wordWrap={wordWrap}
+          showOutline={showOutline}
+          statsText={`${stats.words} ${t.wordsLabel}`}
+        />
+
+        {/* Desktop Bottom Status Bar (>= 768px) */}
         {showStatusBar && (
           <StatusBar
             stats={stats}
@@ -1675,6 +1910,13 @@ export default function App() {
               onClose={() => setCrossPlatformOpen(false)}
               theme={theme}
               onChangeTheme={setTheme}
+              mobileDefaultView={mobileDefaultView}
+              onChangeMobileDefaultView={(mode) => {
+                setMobileDefaultView(mode);
+                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                  setViewMode(mode);
+                }
+              }}
               sessionRestore={sessionRestore}
               onToggleSessionRestore={() => setSessionRestore((r) => !r)}
               aiEnabled={aiEnabled}

@@ -306,14 +306,20 @@ export const FolderPane: React.FC<FolderPaneProps> = ({
   };
 
   return (
-    <aside
-      aria-label={labels.title}
-      className="no-print flex w-60 shrink-0 flex-col border-r select-none"
-      style={{
-        backgroundColor: 'var(--md-surface-alt)',
-        borderColor: 'var(--md-border)',
-      }}
-    >
+    <>
+      <div
+        className="no-print fixed inset-0 z-30 bg-black/45 md:hidden"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        aria-label={labels.title}
+        className="no-print fixed inset-y-0 left-0 z-40 flex w-[82vw] max-w-[300px] shrink-0 flex-col border-r shadow-2xl select-none md:static md:z-auto md:w-60 md:max-w-none md:shadow-none"
+        style={{
+          backgroundColor: 'var(--md-surface-alt)',
+          borderColor: 'var(--md-border)',
+        }}
+      >
       <input
         ref={folderInputRef}
         type="file"
@@ -397,5 +403,6 @@ export const FolderPane: React.FC<FolderPaneProps> = ({
         </button>
       </div>
     </aside>
+    </>
   );
 };

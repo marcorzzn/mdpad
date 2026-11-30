@@ -68,9 +68,11 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     font-family: var(--font-sans);
     background-color: var(--md-bg);
     color: var(--md-text);
+    overscroll-behavior: none;
   }
 
   h1,
@@ -107,6 +109,39 @@
 .md-preview {
   color: var(--md-text);
   line-height: 1.68;
+  overflow-wrap: anywhere;
+}
+
+.dark .md-preview {
+  letter-spacing: 0.005em;
+}
+
+.md-rich-editor {
+  caret-color: var(--md-accent);
+}
+
+.md-rich-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--md-text-muted);
+  pointer-events: none;
+}
+
+.md-rich-editor table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .md-preview li.task-list-item {
+    padding-left: 2em;
+    margin-bottom: 0.55em;
+  }
+  .md-preview li.task-list-item > input[type="checkbox"] {
+    width: 1.15rem;
+    height: 1.15rem;
+    top: 0.22em;
+  }
 }
 
 /* Force crisp paper colors inside Print Preview sheet even in Night Mode */

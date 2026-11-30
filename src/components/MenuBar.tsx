@@ -205,7 +205,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   return (
     <header
       ref={barRef}
-      className="no-print flex items-center justify-between gap-3 border-b px-2 py-1 select-none"
+      className="no-print hidden items-center justify-between gap-3 border-b px-2 py-1 select-none md:flex"
       style={{
         backgroundColor: 'var(--md-surface)',
         borderColor: 'var(--md-border)',

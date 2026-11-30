@@ -58,7 +58,7 @@ export const FormattingBar: React.FC<FormattingBarProps> = React.memo(({
   return (
     <div
       aria-label={t.formattingBarAria}
-      className="no-print flex items-center gap-0.5 overflow-x-auto border-b px-2 py-1 select-none"
+      className="no-print hidden items-center gap-0.5 overflow-x-auto border-b px-2 py-1 select-none md:flex"
       style={{
         backgroundColor: 'var(--md-surface-alt)',
         borderColor: 'var(--md-border)',

@@ -3,7 +3,7 @@ import { Download, Globe, X } from 'lucide-react';
 import { useI18n } from '../lib/i18n/I18nContext';
 import { SUPPORTED_LOCALES } from '../lib/i18n/translations';
 import { buildPythonCliScript, buildWindowsRegScript } from '../lib/markitdown/postit';
-import type { AppTheme, LanguagePreference } from '../lib/markitdown/types';
+import type { AppTheme, LanguagePreference, ViewMode } from '../lib/markitdown/types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface CrossPlatformModalProps {
@@ -11,6 +11,8 @@ interface CrossPlatformModalProps {
   onClose: () => void;
   theme: AppTheme;
   onChangeTheme: (t: AppTheme) => void;
+  mobileDefaultView: ViewMode;
+  onChangeMobileDefaultView: (mode: ViewMode) => void;
   sessionRestore: boolean;
   onToggleSessionRestore: () => void;
   aiEnabled: boolean;
@@ -35,6 +37,8 @@ export const CrossPlatformModal: React.FC<CrossPlatformModalProps> = ({
   onClose,
   theme,
   onChangeTheme,
+  mobileDefaultView,
+  onChangeMobileDefaultView,
   sessionRestore,
   onToggleSessionRestore,
   aiEnabled,
@@ -167,6 +171,66 @@ export const CrossPlatformModal: React.FC<CrossPlatformModalProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* Mobile default opening mode */}
+            <div
+              className="rounded-md border p-3"
+              style={{ borderColor: 'var(--md-border)', backgroundColor: 'var(--md-surface-alt)' }}
+            >
+              <p className="mb-1 text-xs font-medium">
+                {locale === 'it'
+                  ? 'Vista iniziale predefinita su cellulare / schermi piccoli'
+                  : 'Default startup view on mobile / small screens'}
+              </p>
+              <p className="mb-2 text-[11px]" style={{ color: 'var(--md-text-muted)' }}>
+                {locale === 'it'
+                  ? 'Di default apre direttamente la vista Formattato modificabile. La vista Divisa su mobile è opzionale (riquadro superiore e inferiore).'
+                  : 'Defaults to directly opening the editable Formatted view. Mobile Split view is optional (stacked top and bottom panes).'}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    {
+                      id: 'preview' as const,
+                      label:
+                        locale === 'it'
+                          ? 'Formattato (Scrivi e modifica)'
+                          : 'Formatted (Direct Edit)',
+                    },
+                    {
+                      id: 'source' as const,
+                      label: t.viewSourceOnly,
+                    },
+                    {
+                      id: 'split' as const,
+                      label:
+                        locale === 'it'
+                          ? 'Divisa (Sopra / Sotto)'
+                          : 'Split (Top / Bottom)',
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeMobileDefaultView(opt.id)}
+                    className="min-h-[38px] rounded border px-3 py-1 text-xs font-medium transition-colors"
+                    style={{
+                      borderColor:
+                        mobileDefaultView === opt.id ? 'var(--md-accent)' : 'var(--md-border)',
+                      backgroundColor:
+                        mobileDefaultView === opt.id
+                          ? 'var(--md-accent-soft)'
+                          : 'var(--md-surface)',
+                      color:
+                        mobileDefaultView === opt.id ? 'var(--md-accent)' : 'var(--md-text)',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 

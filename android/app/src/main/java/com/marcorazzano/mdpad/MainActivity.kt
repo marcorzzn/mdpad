@@ -2,6 +2,7 @@ package com.marcorazzano.mdpad
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
@@ -463,6 +465,28 @@ class MainActivity : AppCompatActivity() {
             val payload = pendingIntentPayloadJson ?: ""
             pendingIntentPayloadJson = null
             return payload
+        }
+
+        @JavascriptInterface
+        fun setThemeMode(mode: String) {
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                val isDark = mode == "dark" || mode == "high-contrast"
+                val bgHex = when (mode) {
+                    "high-contrast" -> "#000000"
+                    "dark" -> "#181C22"
+                    else -> "#EEF1F5"
+                }
+                val color = Color.parseColor(bgHex)
+                @Suppress("DEPRECATION")
+                window.statusBarColor = color
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = color
+                webView.setBackgroundColor(color)
+                val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+                insetsController.isAppearanceLightStatusBars = !isDark
+                insetsController.isAppearanceLightNavigationBars = !isDark
+            }
         }
     }
 }

@@ -22,7 +22,7 @@ export const TabStrip: React.FC<TabStripProps> = React.memo(({
 
   return (
     <div
-      className="no-print flex items-end gap-1 overflow-x-auto border-b px-2 pt-1.5 select-none"
+      className="no-print hidden items-end gap-1 overflow-x-auto border-b px-2 pt-1.5 select-none md:flex"
       style={{
         backgroundColor: 'var(--md-chrome)',
         borderColor: 'var(--md-border)',

@@ -76,7 +76,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   return (
     <footer
       aria-label={t.statusBarAria}
-      className="no-print flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-3 py-1 text-xs select-none"
+      className="no-print hidden flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-3 py-1 text-xs select-none md:flex"
       style={{
         backgroundColor: 'var(--md-chrome)',
         borderColor: 'var(--md-border)',

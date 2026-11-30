@@ -241,6 +241,16 @@ async fn get_launch_files() -> Vec<PickedFilePayload> {
     .unwrap_or_default()
 }
 
+#[tauri::command]
+fn set_window_theme(window: tauri::Window, theme: String) {
+    let target = match theme.as_str() {
+        "dark" | "high-contrast" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    };
+    let _ = window.set_theme(target);
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -249,7 +259,8 @@ fn main() {
             pick_and_scan_folder,
             read_file_bytes,
             write_files_in_folder,
-            get_launch_files
+            get_launch_files,
+            set_window_theme
         ])
         .run(tauri::generate_context!())
         .expect("Errore avvio applicazione MDPad");
